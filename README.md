@@ -80,3 +80,13 @@ Em ambiente Supabase real, crie usuários A e B e confirme que B não acessa a l
 
 ## 7. Limitações e decisões técnicas
 Esta é uma primeira versão avançada, não um serviço financeiro auditado. O banco JSONB de documento único foi escolhido para simplicidade e atualização atômica, adequado a um único usuário por espaço; não há normalização relacional por transação, versionamento histórico dos registros, validação integral de domínio no servidor ou auditoria contábil. Limite de aproximadamente 10 MB por espaço. Não faz cotação de investimentos, amortização automática, conciliação bancária nem conta compartilhada. Relatórios consideram o período selecionado, série de 6 meses e resumo anual; o CSV/OFX não cobre todos os formatos proprietários de bancos. Teste o deploy com dados fictícios antes de inserir informação real; Foi criado um projeto Supabase independente com as políticas RLS instaladas e verificadas; a publicação no GitHub Pages exige a configuração de Source e URLs de autenticação. Nenhuma chave secreta ou senha foi incluída.
+
+### Recorrências e dívidas vinculadas
+
+- Em **Recorrências**, use o lápis para alterar valor, categoria, conta ou vencimento. Escolha o primeiro vencimento da alteração: somente ocorrências futuras pendentes da mesma série são substituídas; registros pagos e vencidos são preservados. Ao criar uma recorrência semelhante (mesmo nome normalizado, conta e tipo), a aplicação oferece atualizar a regra existente.
+- A exclusão da regra pode remover parcelas futuras pendentes com confirmação, preservando histórico; recorrências vinculadas a dívidas precisam ser desvinculadas antes.
+- Lançamentos manuais novos começam pendentes; marcar uma data futura como confirmada exige confirmação. Despesas de cartão mantêm sua contabilidade própria de fatura.
+- Em **Configurações → Planejamento**, escolha o mês inicial. A visão abre nesse mês ou no mês atual, quando posterior.
+- Em **Dívidas**, vincule uma recorrência de despesa já existente e informe primeiro mês e quantidade de parcelas do acompanhamento. A dívida não cria outra despesa; acompanha as parcelas da mesma série e calcula o total contratado restante, limitando a geração à última parcela. O saldo de quitação do banco é separado e opcional: não se presume que o valor integral de cada parcela amortize o principal.
+
+Compras já divididas em parcelas podem ser vinculadas à dívida diretamente, sem criar uma regra de recorrência. Informe o total original de parcelas e quantas foram pagas antes do mês inicial registrado para preservar o histórico sem duplicar despesas.

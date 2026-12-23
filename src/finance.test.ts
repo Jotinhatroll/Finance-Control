@@ -7,3 +7,69 @@ test('fatura não duplica despesa nem retira caixa antes de pagar',()=>{const d=
 test('recorrência mensal é idempotente e mantém dia-base',()=>{const d=F.blank();d.rules=[{id:'r',name:'Aluguel',kind:'expense',amount:80000,category:'Moradia',account:'a',next:'2025-01-31',day:31,active:true}];const n=F.materialize(d,'2025-03-31');assert.deepEqual(n.tx.map(t=>t.date),['2025-01-31','2025-02-28','2025-03-31']);assert.equal(F.materialize(n,'2025-03-31'),n)});
 test('CSV aceita decimal brasileiro e OFX aceita identificador',()=>{let a=F.parseStatement('data;descrição;valor\n01/01/2025;Mercado;-12,35','a');assert.equal(a[0].amount,1235);assert.equal(a[0].kind,'expense');assert.equal(a[0].category,'Alimentação');let b=F.parseStatement('<OFX><STMTTRN><DTPOSTED>20250101<TRNAMT>20.50<FITID>ab1<MEMO>Salario</STMTTRN></OFX>','a');assert.equal(b[0].amount,2050);assert.equal(b[0].source,'ab1');assert.ok(F.duplicate(b[0],b))});
 test('dados fictícios e orçamento calculado',()=>{const d=F.demo();assert.ok(d.tx.length);assert.equal(F.categorySpend(d,F.month(),'Alimentação'),43890);assert.ok(Number.isFinite(F.totalBalance(d)))});
+
+const rule=(over:Partial<F.Rule>={}):F.Rule=>({id:'r',name:'Mensalidade exemplo',kind:'expense',amount:12345,category:'Outros',account:'a',next:'2027-01-10',day:10,active:true,...over});
+test('reconhece recorrência semelhante mesmo com acentos, espaços e valor diferente',()=>{
+  const d=F.blank();d.rules=[rule()];
+  assert.equal(F.matchingRules(d,{name:' MENSALIDADE  exêmplo ',kind:'expense',account:'a'}).length,1);
+  assert.equal(F.matchingRules(d,{name:'Mensalidade exemplo',kind:'expense',account:'b'}).length,0);
+  assert.equal(F.matchingRules(d,{name:'Mensalidade exemplo',kind:'income',account:'a'}).length,0);
+  assert.equal(F.matchingRules(d,rule(),'r').length,0);
+});
+test('recorrência não gera outro lançamento quando a série já tem uma parcela no mês',()=>{
+  const d=F.blank();d.rules=[rule()];d.tx=[tx({id:'paid',series:'r',date:'2027-01-05',paid:true})];
+  const n=F.materialize(d,'2027-03-31');
+  assert.deepEqual(n.tx.map(t=>t.date),['2027-01-05','2027-02-10','2027-03-10']);
+  assert.equal(n.tx.filter(t=>!t.paid).length,2);
+  assert.equal(F.materialize(n,'2027-03-31'),n);
+});
+test('editar regra preserva vencidas, pagas e outras séries; atualiza apenas futuras pendentes',()=>{
+  const d=F.blank();d.rules=[rule()];d.tx=[
+    tx({id:'old',series:'r',date:'2026-12-10',paid:false}),
+    tx({id:'paid',series:'r',date:'2027-01-10',paid:true,amount:12345}),
+    tx({id:'replace',series:'r',date:'2027-02-10',paid:false}),
+    tx({id:'other',series:'other',date:'2027-02-10',paid:false})];
+  const result=F.reviseRecurring(d,rule({amount:80000,next:'2027-01-20'}),'2027-01-20','2026-12-23','2027-03-31');
+  assert.deepEqual(result.tx.filter(t=>t.series==='r').map(t=>[t.date,t.paid]),[['2026-12-10',false],['2027-01-10',true],['2027-02-20',false],['2027-03-20',false]]);
+  assert.equal(result.tx.find(t=>t.date==='2027-02-20')?.amount,80000);
+  assert.equal(result.tx.find(t=>t.id==='other')?.id,'other');
+  assert.equal(result.rules.length,1);
+  assert.throws(()=>F.reviseRecurring(d,rule(),'2026-12-01','2026-12-23'));
+});
+test('parcelas vinculadas não duplicam despesas; confirmações reduzem apenas o total contratado restante',()=>{
+  const d=F.blank();d.rules=[rule()];
+  const linked=F.saveDebtLink(d,{id:'debt',name:'Dívida fictícia',balance:null,rate:null,payment:12345,due:'2027-01-10',ruleId:'r',firstMonth:'2027-01',installments:15},'2026-12-23');
+  assert.equal(linked.rules[0].endMonth,'2028-03');
+  assert.equal(linked.tx.length,0);
+  const withRows=F.materialize(linked,'2027-11-30');
+  const before=F.debtProgress(withRows,withRows.debts[0])!;
+  assert.equal(before.remaining,15);assert.equal(before.remainingTotal,185175);
+  const paid={...withRows,tx:withRows.tx.map(t=>t.date==='2027-01-10'?{...t,paid:true}:t)};
+  const after=F.debtProgress(paid,paid.debts[0])!;
+  assert.equal(after.remaining,14);assert.equal(after.remainingTotal,172830);assert.equal(after.next,'2027-02-10');
+  assert.equal(paid.debts[0].balance,null);
+  assert.equal(F.summary(paid,'2027-01').expense,12345);
+  assert.equal(F.debtProgress(withRows,withRows.debts[0])?.remaining,15);
+  const end=F.materialize(paid,'2031-12-31');
+  assert.equal(end.tx.length,15);assert.equal(end.tx.at(-1)?.date,'2028-03-10');
+  assert.throws(()=>F.saveDebtLink(linked,{...linked.debts[0],id:'other'}));
+});
+test('preferência de início não impede a navegação nem define data retroativa',()=>{
+  const d={...F.blank(),planningStart:'2027-01'};
+  assert.equal(F.planningMonth(d,'2026-12'),'2027-01');
+  assert.equal(F.planningDate(d,'2026-12-23'),'2027-01-01');
+  assert.equal(F.planningMonth(d,'2027-02'),'2027-02');
+  assert.equal(F.planningDate(d,'2027-02-09'),'2027-02-09');
+});
+test('compra parcelada vinculada contabiliza pagamentos históricos sem duplicar transações',()=>{
+  const d=F.blank();
+  d.tx=Array.from({length:4},(_,i)=>tx({id:'purchase-'+i,series:'purchase',name:'Compra exemplo ('+(i+3)+'/6)',amount:12500,date:F.shiftMonth('2027-01-18',i),paid:false}));
+  const debt:F.Debt={id:'purchase-debt',name:'Compra exemplo',balance:null,payment:12500,rate:0,due:'2027-01-18',seriesId:'purchase',firstMonth:'2027-01',installments:6,paidBefore:2};
+  const linked=F.saveDebtLink(d,debt,'2026-12-23');
+  assert.equal(linked.tx,d.tx);
+  const progress=F.debtProgress(linked,debt)!;
+  assert.equal(progress.paid,2);assert.equal(progress.remaining,4);assert.equal(progress.remainingTotal,50000);assert.equal(progress.end,'2027-04');assert.equal(progress.next,'2027-01-18');assert.equal(progress.missing,0);
+  const payment={...linked,tx:linked.tx.map(t=>t.id==='purchase-0'?{...t,paid:true}:t)};
+  assert.equal(F.debtProgress(payment,debt)?.remainingTotal,37500);
+  assert.equal(F.summary(payment,'2027-01').expense,12500);
+});
