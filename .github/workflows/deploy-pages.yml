@@ -1,0 +1,42 @@
+name: Publicar Finance Control
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: finance-control-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: https://exgtjlwawzufxbaipxoj.supabase.co
+      # Chave publicável do frontend (não é chave secreta/service_role).
+      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_E0QOjM6HjQSKQ2noeUPEgg_64WdV5je
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build -- --base=/Finance-Control/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy
+        uses: actions/deploy-pages@v4
+        id: deployment

@@ -35,7 +35,15 @@ Referências oficiais:
 4. Crie .env.local com as variáveis, se desejar modo real; use npm run dev.
 5. Abra a porta 5173 pelo painel Ports. Mantenha a porta privada. Adicione o endereço do Codespaces nos redirecionamentos de autenticação Supabase se testar login nele.
 
-## 4. Publicar na Vercel
+## 4. Publicar no GitHub Pages (gratuito)
+1. No repositório, acesse **Settings > Pages** e selecione **GitHub Actions** em **Source**.
+2. Na aba **Actions**, execute o workflow **Publicar Finance Control** (Run workflow) na branch main, caso não seja executado automaticamente.
+3. Acesse https://jotinhatroll.github.io/Finance-Control/ após o deploy.
+4. No Supabase, em **Authentication > URL Configuration**, configure **Site URL** como https://jotinhatroll.github.io/Finance-Control/ e inclua a mesma URL na lista de redirecionamentos. Isso permite confirmação de e-mail e recuperação de senha no caminho correto.
+
+O workflow compila os assets com a base /Finance-Control/ e usa somente a URL e a chave publicável do projeto Finance Control. Nunca adicione uma chave secreta ou service_role.
+
+## 4.1. Publicar na Vercel
 1. Importe o repositório no painel da Vercel, framework Vite.
 2. Root Directory: raiz do projeto; build: npm run build; output: dist.
 3. Em Environment Variables, configure as duas variáveis VITE_SUPABASE_* para uso real. Sem elas, o deploy funcionará em demonstração.
@@ -71,4 +79,4 @@ node tests/rls.mjs
 Em ambiente Supabase real, crie usuários A e B e confirme que B não acessa a linha de A, inclusive pela API REST, e que acesso não autenticado falha. O teste PGlite valida SQL local e simula auth.uid(); não substitui o teste integrado com Auth/Data API no projeto real.
 
 ## 7. Limitações e decisões técnicas
-Esta é uma primeira versão avançada, não um serviço financeiro auditado. O banco JSONB de documento único foi escolhido para simplicidade e atualização atômica, adequado a um único usuário por espaço; não há normalização relacional por transação, versionamento histórico dos registros, validação integral de domínio no servidor ou auditoria contábil. Limite de aproximadamente 10 MB por espaço. Não faz cotação de investimentos, amortização automática, conciliação bancária nem conta compartilhada. Relatórios consideram o período selecionado, série de 6 meses e resumo anual; o CSV/OFX não cobre todos os formatos proprietários de bancos. Teste o deploy com dados fictícios antes de inserir informação real; não foi criado nem alterado um projeto Supabase real ou publicada uma instância Vercel. Nenhuma credencial foi incluída.
+Esta é uma primeira versão avançada, não um serviço financeiro auditado. O banco JSONB de documento único foi escolhido para simplicidade e atualização atômica, adequado a um único usuário por espaço; não há normalização relacional por transação, versionamento histórico dos registros, validação integral de domínio no servidor ou auditoria contábil. Limite de aproximadamente 10 MB por espaço. Não faz cotação de investimentos, amortização automática, conciliação bancária nem conta compartilhada. Relatórios consideram o período selecionado, série de 6 meses e resumo anual; o CSV/OFX não cobre todos os formatos proprietários de bancos. Teste o deploy com dados fictícios antes de inserir informação real; Foi criado um projeto Supabase independente com as políticas RLS instaladas e verificadas; a publicação no GitHub Pages exige a configuração de Source e URLs de autenticação. Nenhuma chave secreta ou senha foi incluída.
