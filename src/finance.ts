@@ -88,7 +88,7 @@ export function saveDebtLink(data:Data,debt:Debt,now=today()):Data{
   if(data.debts.some(d=>d.id!==debt.id&&(debt.ruleId&&d.ruleId===debt.ruleId||debt.seriesId&&d.seriesId===debt.seriesId)))throw Error('Este vínculo já pertence a outra dívida.');
   if(!debt.firstMonth||!validMonth(debt.firstMonth)||!Number.isInteger(debt.installments)||debt.installments!<1||debt.installments!>600)throw Error('Informe o primeiro mês e a quantidade total de parcelas.');
   const prior=debt.paidBefore??0;
-  if(!Number.isInteger(prior)||prior<0||prior>=debt.installments!||rule&&prior!==0)throw Error('Quantidade de parcelas pagas antes do acompanhamento inválida.');
+  if(!Number.isInteger(prior)||prior<0||prior>=debt.installments!)throw Error('Quantidade de parcelas pagas antes do acompanhamento inválida.');
   const endMonth=ruleClosingMonth(debt.firstMonth,debt.installments!-prior);
   // A purchase series already has its own finite transactions. Linking it
   // never creates, removes or duplicates any of them.

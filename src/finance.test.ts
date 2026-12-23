@@ -73,3 +73,13 @@ test('compra parcelada vinculada contabiliza pagamentos históricos sem duplicar
   assert.equal(F.debtProgress(payment,debt)?.remainingTotal,37500);
   assert.equal(F.summary(payment,'2027-01').expense,12500);
 });
+test('editar dívida recorrente preserva parcelas confirmadas anteriores ao mês inicial',()=>{
+  const d=F.blank();d.rules=[rule()];
+  const debt:F.Debt={id:'sample-debt',name:'Dívida teste',balance:null,payment:12345,rate:null,due:'2027-01-10',ruleId:'r',firstMonth:'2027-01',installments:16,paidBefore:1};
+  const linked=F.saveDebtLink(d,debt,'2026-12-23');
+  assert.equal(linked.rules[0].endMonth,'2028-03');
+  const p=F.debtProgress(linked,debt)!;
+  assert.equal(p.paid,1);assert.equal(p.remaining,15);assert.equal(p.remainingTotal,185175);
+  const revised=F.saveDebtLink(linked,{...debt,name:'Dívida atualizada'},'2026-12-23');
+  assert.equal(revised.debts[0].paidBefore,1);assert.equal(revised.rules[0].endMonth,'2028-03');
+});
