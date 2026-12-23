@@ -128,3 +128,24 @@ test('dívida de compra no cartão mantém vínculo e só é quitada com pagamen
   assert.equal(F.summary(paid,'2027-01').expense,18000);
   assert.equal(F.accountBalance(paid,'a','2027-01-15'),32000);
 });
+test('patrimônio financeiro calcula compras parceladas dinamicamente e não desconta dívida do cartão duas vezes',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:300000}];
+  const c={id:'c',name:'Cartão exemplo',limit:100000,closing:5,due:15};d.cards=[c];
+  d.tx=[
+    tx({id:'purchase',series:'bank-purchase',amount:20000,date:'2027-01-15',paid:false}),
+    tx({id:'card-purchase',series:'card-purchase',amount:18000,date:'2027-01-15',invoice:'2027-01',card:'c',account:'',paid:false})
+  ];
+  d.debts=[
+    {id:'loan',name:'Empréstimo exemplo',balance:120000,payment:10000,rate:1,due:'2027-01-20'},
+    {id:'bank',name:'Compra exemplo',balance:null,balanceMode:'installments',payment:20000,rate:null,due:'2027-01-15',seriesId:'bank-purchase',firstMonth:'2027-01',installments:1},
+    {id:'card-debt',name:'Compra cartão',balance:null,balanceMode:'installments',payment:18000,rate:null,due:'2027-01-15',seriesId:'card-purchase',firstMonth:'2027-01',installments:1}
+  ];
+  assert.equal(F.debtBalance(d,d.debts[1]),20000);
+  assert.equal(F.debtBalance(d,d.debts[2]),18000);
+  assert.equal(F.netFinancialWorth(d),142000);
+  const paid=F.registerCardPayment(d,c,'2027-01','a',18000,'2027-01-15');
+  assert.equal(F.debtBalance(paid,paid.debts[2]),0);
+  assert.equal(F.invoice(paid,c.id),0);
+  const unknown={...d,debts:d.debts.map(x=>x.id==='loan'?{...x,balance:null}:x)};
+  assert.equal(F.netFinancialWorth(unknown),null);
+});

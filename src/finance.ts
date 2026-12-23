@@ -5,7 +5,7 @@ export type Tx={id:string;name:string;kind:Kind;amount:number;date:string;catego
 export type Rule={id:string;name:string;kind:'income'|'expense';amount:number;category:string;account:string;card?:string;next:string;day:number;active:boolean;endMonth?:string};
 export type Budget={id:string;category:string;month:string;limit:number};
 export type Goal={id:string;name:string;target:number;saved:number;deadline:string};
-export type Debt={id:string;name:string;balance:number|null;payment:number;rate:number|null;due:string;ruleId?:string;seriesId?:string;firstMonth?:string;installments?:number;paidBefore?:number};
+export type Debt={id:string;name:string;balance:number|null;balanceMode?:'manual'|'installments';balanceAsOf?:string;payment:number;rate:number|null;due:string;ruleId?:string;seriesId?:string;firstMonth?:string;installments?:number;paidBefore?:number};
 export type Investment={id:string;name:string;type:string;contributed:number;value:number};
 export type Data={schema:1;planningStart?:string;accounts:Account[];cards:Card[];tx:Tx[];rules:Rule[];budgets:Budget[];goals:Goal[];debts:Debt[];investments:Investment[];categories:string[]};
 export const id=()=>crypto.randomUUID();
@@ -72,6 +72,29 @@ export function debtProgress(data:Data,debt:Debt){
   }
   return {paid:paidBefore+paid.size,remaining:tracked-paid.size,remainingTotal,next,end,monthlyPayment:payment,missing};
 }
+// The bank payoff balance and the sum of contracted installments are distinct.
+export function debtBalance(data:Data,debt:Debt):number|null{
+  if(debt.balanceMode!=='installments')return debt.balance;
+  if(!debt.seriesId)return null;
+  const progress=debtProgress(data,debt);
+  return progress&&progress.missing===0?progress.remainingTotal:null;
+}
+export function netFinancialWorth(data:Data):number|null{
+  let liabilities=0;
+  for(const debt of data.debts){
+    const balance=debtBalance(data,debt);if(balance===null)return null;
+    if(debt.balanceMode==='installments'&&debt.seriesId){
+      const rows=data.tx.filter(t=>t.series===debt.seriesId&&t.kind==='expense');
+      // Credit-card liabilities are already included in the invoice totals.
+      // For a mixed purchase, do not guess how its balance is allocated.
+      const cards=rows.filter(t=>!!t.card);
+      if(cards.length&&cards.length!==rows.length)return null;
+      if(cards.length===rows.length&&rows.length>0)continue;
+    }
+    liabilities+=balance;
+  }
+  return totalBalance(data)+data.investments.reduce((a,x)=>a+x.value,0)-liabilities-data.cards.reduce((a,x)=>a+invoice(data,x.id),0);
+}
 export function installmentSeries(data:Data){
   const map=new Map<string,Tx[]>();
   for(const t of data.tx){
@@ -81,6 +104,7 @@ export function installmentSeries(data:Data){
   return [...map.entries()].map(([id,rows])=>({id,rows:rows.sort((a,b)=>a.date.localeCompare(b.date)),name:rows[0].name.replace(/\s*\(\d+\/\d+\)$/,'')}));
 }
 export function saveDebtLink(data:Data,debt:Debt,now=today()):Data{
+  if(debt.balanceMode==='installments'&&!debt.seriesId)throw Error('O saldo automático exige uma compra parcelada vinculada.');
   if(!debt.ruleId&&!debt.seriesId)return {...data,debts:[...data.debts.filter(d=>d.id!==debt.id),debt]};
   if(debt.ruleId&&debt.seriesId)throw Error('Escolha apenas um vínculo.');
   const rule=data.rules.find(r=>r.id===debt.ruleId);
