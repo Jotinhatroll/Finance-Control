@@ -113,3 +113,18 @@ test('pagamento integral confirma despesas de uma fatura mas registra saída de 
   assert.equal(F.summary(final,'2027-01').plannedExpense,4000);
   assert.throws(()=>F.registerCardPayment(final,c,'2027-01','a',1,'2027-01-15'));
 });
+test('dívida de compra no cartão mantém vínculo e só é quitada com pagamento integral da fatura',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:50000}];
+  const c={id:'card',name:'Cartão fictício',limit:100000,closing:5,due:15};d.cards=[c];
+  d.tx=[tx({id:'charge',name:'Compra exemplo',series:'purchase-card',amount:18000,date:'2027-01-15',invoice:'2027-01',card:c.id,account:'',paid:true})];
+  const debt:F.Debt={id:'debt-card',name:'Compra exemplo',balance:null,payment:18000,rate:null,due:'2027-01-15',seriesId:'purchase-card',firstMonth:'2027-01',installments:1};
+  const linked=F.saveDebtLink(d,debt,'2026-12-23');
+  assert.equal(linked.tx.length,1);
+  assert.equal(F.installmentSeries(linked)[0].id,'purchase-card');
+  assert.equal(F.debtProgress(linked,debt)?.remainingTotal,18000);
+  const paid=F.registerCardPayment(linked,c,'2027-01','a',18000,'2027-01-15');
+  assert.equal(F.debtProgress(paid,debt)?.remaining,0);
+  assert.equal(F.debtProgress(paid,debt)?.remainingTotal,0);
+  assert.equal(F.summary(paid,'2027-01').expense,18000);
+  assert.equal(F.accountBalance(paid,'a','2027-01-15'),32000);
+});

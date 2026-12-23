@@ -59,12 +59,13 @@ export function debtProgress(data:Data,debt:Debt){
   if(tracked<0)return null;
   const end=tracked?ruleClosingMonth(debt.firstMonth,tracked):debt.firstMonth;
   const rowList=data.tx.filter(t=>t.series===series&&month(t.date)>=debt.firstMonth!&&month(t.date)<=end);
-  const paid=new Set(rowList.filter(t=>t.paid).map(t=>month(t.date)));
+  const settled=(t:Tx)=>t.card?t.paid&&invoice(data,t.card,t.invoice??month(t.date))===0:t.paid;
+  const paid=new Set(rowList.filter(settled).map(t=>month(t.date)));
   let remainingTotal=0;let next:string|undefined;let missing=0;
   const payment=rule?.amount??debt.payment;
   for(let i=0;i<tracked;i++){
     const m=month(shiftMonth(debt.firstMonth+'-01',i));if(paid.has(m))continue;
-    const pending=rowList.find(t=>!t.paid&&month(t.date)===m);
+    const pending=rowList.find(t=>!settled(t)&&month(t.date)===m);
     remainingTotal+=pending?.amount??payment;
     if(!pending&&!rule)missing++;
     if(!next)next=pending?.date??shiftMonth(m+'-01',0,rule?.day??Number(debt.due.slice(8,10)));
@@ -74,7 +75,7 @@ export function debtProgress(data:Data,debt:Debt){
 export function installmentSeries(data:Data){
   const map=new Map<string,Tx[]>();
   for(const t of data.tx){
-    if(!t.series||t.kind!=='expense'||t.card||data.rules.some(r=>r.id===t.series))continue;
+    if(!t.series||t.kind!=='expense'||data.rules.some(r=>r.id===t.series))continue;
     map.set(t.series,[...(map.get(t.series)??[]),t]);
   }
   return [...map.entries()].map(([id,rows])=>({id,rows:rows.sort((a,b)=>a.date.localeCompare(b.date)),name:rows[0].name.replace(/\s*\(\d+\/\d+\)$/,'')}));
