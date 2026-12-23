@@ -83,3 +83,33 @@ test('editar dívida recorrente preserva parcelas confirmadas anteriores ao mês
   const revised=F.saveDebtLink(linked,{...debt,name:'Dívida atualizada'},'2026-12-23');
   assert.equal(revised.debts[0].paidBefore,1);assert.equal(revised.rules[0].endMonth,'2028-03');
 });
+test('recorrências no cartão geram parcelas pendentes com fatura correta e sem duplicar',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:50000}];
+  d.cards=[{id:'c',name:'Cartão exemplo',limit:100000,closing:5,due:15},{id:'d',name:'Outro cartão',limit:100000,closing:5,due:15}];
+  const recurring=rule({name:'Assinatura exemplo',amount:1500,account:'',card:'c',next:'2027-01-15',day:15});
+  d.rules=[recurring];
+  const n=F.materialize(d,'2027-02-28');
+  assert.equal(n.tx.length,2);
+  assert.deepEqual(n.tx.map(t=>[t.date,t.invoice,t.card,t.account,t.paid]),[['2027-01-15','2027-01','c','',false],['2027-02-15','2027-02','c','',false]]);
+  assert.equal(F.invoice(n,'c','2027-01'),1500);
+  assert.equal(F.summary(n,'2027-01').expense,0);
+  assert.equal(F.summary(n,'2027-01').plannedExpense,1500);
+  assert.equal(F.accountBalance(n,'a','2027-02-20'),50000);
+  assert.equal(F.materialize(n,'2027-02-28'),n);
+  assert.equal(F.matchingRules(d,{...recurring,card:'d'}).length,0);
+  assert.equal(F.matchingRules(d,recurring).length,1);
+});
+test('pagamento integral confirma despesas de uma fatura mas registra saída de caixa só uma vez',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:50000}];
+  const c={id:'c',name:'Cartão teste',limit:100000,closing:5,due:15};d.cards=[c];
+  d.tx=[tx({id:'c1',amount:1500,account:'',card:'c',invoice:'2027-01',date:'2027-01-15',paid:false}),tx({id:'c2',amount:2500,account:'',card:'c',invoice:'2027-01',date:'2027-01-15',paid:false})];
+  const partial=F.registerCardPayment(d,c,'2027-01','a',1000,'2027-01-15');
+  assert.equal(F.invoice(partial,'c','2027-01'),3000);
+  assert.equal(F.summary(partial,'2027-01').expense,0);
+  const final=F.registerCardPayment(partial,c,'2027-01','a',3000,'2027-01-15');
+  assert.equal(F.invoice(final,'c','2027-01'),0);
+  assert.equal(F.accountBalance(final,'a','2027-01-15'),46000);
+  assert.equal(F.summary(final,'2027-01').expense,4000);
+  assert.equal(F.summary(final,'2027-01').plannedExpense,4000);
+  assert.throws(()=>F.registerCardPayment(final,c,'2027-01','a',1,'2027-01-15'));
+});
