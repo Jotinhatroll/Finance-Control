@@ -168,3 +168,10 @@ test('pagamento real de uma parcela já confirmada baixa R$ 100 do saldo e da fa
   const rest=F.registerCardPayment(paid,d.cards[0],'2026-12','a',20000,'2026-12-28');assert.equal(F.accountBalance(rest,'a','2026-12-28'),20000);assert.equal(F.invoice(rest,'c','2026-12'),0);assert.equal(F.summary(rest,'2026-12').expense,30000);
   const undo=F.removeCardItemPayment(paid,paid.tx.at(-1)!.id);assert.equal(F.accountBalance(undo,'a','2026-12-28'),50000);assert.equal(F.invoice(undo,'c','2026-12'),30000);
 });
+
+import {reportTotals,reportHtml} from './export';
+test('relatório mensal inclui totais completos, pendências e saldo previsto sem duplicar faturas',()=>{
+  const d=F.blank();d.tx=[tx({name:'Receita do mês',kind:'income',amount:168000,date:'2027-01-05',paid:false}),tx({name:'Compra no cartão',amount:10000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),tx({name:'Pagamento da fatura',kind:'card_payment',amount:10000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),tx({name:'Despesa pendente',amount:270551,date:'2027-01-15',paid:false,category:'Compras'}),tx({name:'Outra competência',amount:99999,date:'2027-02-15',paid:false})];
+  const r=reportTotals(d,'2027-01');assert.equal(r.plannedIncome,168000);assert.equal(r.plannedExpense,280551);assert.equal(r.plannedResult,-112551);assert.equal(r.pendingIncome,168000);assert.equal(r.pendingExpense,270551);assert.equal(r.expense,10000);assert.equal(r.cardPayments,10000);assert.equal(r.rows.length,4);
+  const html=reportHtml(d,'2027-01');assert.ok(html.includes(F.money(280551)));assert.ok(html.includes(F.money(-112551)));assert.match(html,/Resumo do mês/);assert.match(html,/Despesas por categoria/);assert.ok(!html.includes('Outra competência'));
+});
