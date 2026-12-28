@@ -149,3 +149,22 @@ test('patrimônio financeiro calcula compras parceladas dinamicamente e não des
   const unknown={...d,debts:d.debts.map(x=>x.id==='loan'?{...x,balance:null}:x)};
   assert.equal(F.netFinancialWorth(unknown),null);
 });
+
+test('primeira fatura escolhida manualmente começa em dezembro e continua em janeiro',()=>{
+  const card={id:'c',name:'Cartão',limit:200000,closing:20,due:15};
+  const rows=F.installments(tx({amount:20000,date:'2026-12-28',card:card.id,account:'',paid:true}),2,card,'2026-12');
+  assert.deepEqual(rows.map(t=>[t.date,t.invoice,t.amount,t.paid]),[['2026-12-15','2026-12',10000,true],['2027-01-15','2027-01',10000,false]]);
+  assert.throws(()=>F.installments(tx(),2,card,'2026-13'));
+});
+test('pagamento real de uma parcela já confirmada baixa R$ 100 do saldo e da fatura uma única vez',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:50000}];d.cards=[{id:'c',name:'Cartão',limit:200000,closing:5,due:15}];
+  d.tx=[tx({id:'tenis-1',name:'Tênis (1/2)',amount:10000,date:'2026-12-15',invoice:'2026-12',card:'c',account:'',paid:true,series:'tenis'}),tx({id:'tenis-2',name:'Tênis (2/2)',amount:10000,date:'2027-01-15',invoice:'2027-01',card:'c',account:'',paid:false,series:'tenis'}),tx({id:'outra',amount:20000,date:'2026-12-15',invoice:'2026-12',card:'c',account:'',paid:false})];
+  assert.equal(F.accountBalance(d,'a','2026-12-28'),50000);
+  const paid=F.registerCardItemPayment(d,'tenis-1','a','2026-12-28','2026-12-28');
+  assert.equal(F.accountBalance(paid,'a','2026-12-28'),40000);assert.equal(F.invoice(paid,'c','2026-12'),20000);assert.equal(F.invoice(paid,'c','2027-01'),10000);
+  assert.equal(F.summary(paid,'2026-12').expense,10000);assert.ok(F.hasItemPayment(paid,'tenis-1'));assert.equal(paid.tx.find(t=>t.id==='tenis-2')?.paid,false);
+  assert.throws(()=>F.registerCardItemPayment(paid,'tenis-1','a','2026-12-28','2026-12-28'));
+  assert.throws(()=>F.registerCardItemPayment(d,'tenis-1','a','2027-01-01','2026-12-28'));
+  const rest=F.registerCardPayment(paid,d.cards[0],'2026-12','a',20000,'2026-12-28');assert.equal(F.accountBalance(rest,'a','2026-12-28'),20000);assert.equal(F.invoice(rest,'c','2026-12'),0);assert.equal(F.summary(rest,'2026-12').expense,30000);
+  const undo=F.removeCardItemPayment(paid,paid.tx.at(-1)!.id);assert.equal(F.accountBalance(undo,'a','2026-12-28'),50000);assert.equal(F.invoice(undo,'c','2026-12'),30000);
+});

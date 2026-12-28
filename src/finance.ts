@@ -1,7 +1,7 @@
 export type Kind='income'|'expense'|'transfer'|'card_payment';
 export type Account={id:string;name:string;type:string;opening:number};
 export type Card={id:string;name:string;limit:number;closing:number;due:number};
-export type Tx={id:string;name:string;kind:Kind;amount:number;date:string;category:string;account:string;destination?:string;card?:string;invoice?:string;paid:boolean;series?:string;source?:string};
+export type Tx={id:string;name:string;kind:Kind;amount:number;date:string;category:string;account:string;destination?:string;card?:string;invoice?:string;paid:boolean;series?:string;source?:string;paymentFor?:string};
 export type Rule={id:string;name:string;kind:'income'|'expense';amount:number;category:string;account:string;card?:string;next:string;day:number;active:boolean;endMonth?:string};
 export type Budget={id:string;category:string;month:string;limit:number};
 export type Goal={id:string;name:string;target:number;saved:number;deadline:string};
@@ -18,7 +18,7 @@ export const shiftMonth=(date:string,n:number,day=Number(date.slice(8,10))||1)=>
 export const categories=['Salário','Renda extra','Moradia','Alimentação','Transporte','Saúde','Educação','Lazer','Compras','Assinaturas','Outros'];
 export const blank=():Data=>({schema:1,accounts:[],cards:[],tx:[],rules:[],budgets:[],goals:[],debts:[],investments:[],categories:[...categories]});
 export function invoiceDate(purchase:string,card:Card){let d=Number(purchase.slice(8,10));let offset=(d>card.closing?1:0)+(card.due<=card.closing?1:0);return shiftMonth(purchase,offset,card.due)}
-export function installments(tx:Tx, count:number, card?:Card):Tx[]{if(!Number.isInteger(count)||count<1||count>120||tx.amount<count)throw Error('Parcelamento inválido');const series=id();return Array.from({length:count},(_,i)=>{const date=card?shiftMonth(invoiceDate(tx.date,card),i,card.due):shiftMonth(tx.date,i);return {...tx,id:id(),series:count>1?series:undefined,name:count>1?tx.name+' ('+(i+1)+'/'+count+')':tx.name,amount:Math.floor(tx.amount/count)+(i<tx.amount%count?1:0),date,invoice:card?month(date):undefined,paid:i===0?tx.paid:false}})}
+export function installments(tx:Tx, count:number, card?:Card, firstInvoiceMonth?:string):Tx[]{if(!Number.isInteger(count)||count<1||count>120||tx.amount<count)throw Error('Parcelamento inválido');if(firstInvoiceMonth&&!validMonth(firstInvoiceMonth))throw Error('Mês da primeira fatura inválido.');const series=id();return Array.from({length:count},(_,i)=>{const date=card?shiftMonth(firstInvoiceMonth?firstInvoiceMonth+'-01':invoiceDate(tx.date,card),i,card.due):shiftMonth(tx.date,i);return {...tx,id:id(),series:count>1?series:undefined,name:count>1?tx.name+' ('+(i+1)+'/'+count+')':tx.name,amount:Math.floor(tx.amount/count)+(i<tx.amount%count?1:0),date,invoice:card?month(date):undefined,paid:i===0?tx.paid:false}})}
 export const validMonth=(m:string)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m);
 export const planningMonth=(d:Data,now=month())=>d.planningStart&&validMonth(d.planningStart)&&d.planningStart>now?d.planningStart:now;
 export const planningDate=(d:Data,now=today())=>month(now)<planningMonth(d,month(now))?planningMonth(d,month(now))+'-01':now;
@@ -59,7 +59,7 @@ export function debtProgress(data:Data,debt:Debt){
   if(tracked<0)return null;
   const end=tracked?ruleClosingMonth(debt.firstMonth,tracked):debt.firstMonth;
   const rowList=data.tx.filter(t=>t.series===series&&month(t.date)>=debt.firstMonth!&&month(t.date)<=end);
-  const settled=(t:Tx)=>t.card?t.paid&&invoice(data,t.card,t.invoice??month(t.date))===0:t.paid;
+  const settled=(t:Tx)=>t.card?hasItemPayment(data,t.id)||t.paid&&invoice(data,t.card,t.invoice??month(t.date))===0:t.paid;
   const paid=new Set(rowList.filter(settled).map(t=>month(t.date)));
   let remainingTotal=0;let next:string|undefined;let missing=0;
   const payment=rule?.amount??debt.payment;
@@ -132,6 +132,26 @@ export function registerCardPayment(data:Data,card:Card,invoiceMonth:string,acco
   if(!data.accounts.some(a=>a.id===account))throw Error('Selecione a conta de pagamento.');
   const tx=amount===outstanding?data.tx.map(t=>t.card===card.id&&t.invoice===invoiceMonth&&t.kind==='expense'?{...t,paid:true}:t):data.tx;
   return {...data,tx:[...tx,{id:id(),name:'Pagamento '+card.name,kind:'card_payment',amount,date,category:'Cartão',account,card:card.id,invoice:invoiceMonth,paid:true}]};
+}
+// Uma transferência real para uma compra no cartão reduz a fatura e o saldo
+// bancário uma única vez. A confirmação isolada do lançamento não faz isso.
+export const hasItemPayment=(data:Data,txId:string)=>data.tx.some(t=>t.kind==='card_payment'&&t.paid&&t.paymentFor===txId);
+export function registerCardItemPayment(data:Data,txId:string,account:string,date:string,now=today()):Data{
+  const item=data.tx.find(t=>t.id===txId&&t.kind==='expense'&&t.card);
+  if(!item)throw Error('Compra no cartão não encontrada.');
+  if(hasItemPayment(data,item.id))throw Error('O pagamento desta parcela já foi registrado.');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||date>now)throw Error('Informe a data real do pagamento, sem data futura.');
+  const card=data.cards.find(c=>c.id===item.card);if(!card)throw Error('Cartão não encontrado.');
+  const m=item.invoice??month(item.date);
+  if(invoice(data,card.id,m)<item.amount)throw Error('A fatura já foi paga ou seu saldo aberto é menor que esta parcela. Não registre um valor duplicado.');
+  const paid=registerCardPayment(data,card,m,account,item.amount,date);
+  return {...paid,tx:paid.tx.map(t=>t.id===item.id?{...t,paid:true}:t.id===paid.tx.at(-1)?.id?{...t,name:'Pagamento • '+item.name,paymentFor:item.id}:t)};
+}
+export function removeCardItemPayment(data:Data,paymentId:string):Data{
+  const p=data.tx.find(t=>t.id===paymentId&&t.kind==='card_payment'&&t.paymentFor);
+  if(!p)throw Error('Pagamento individual não encontrado.');
+  const tx=data.tx.filter(t=>t.id!==p.id).map(t=>t.id===p.paymentFor?{...t,paid:false}:t);
+  return {...data,tx};
 }
 export function projection(d:Data,start=planningMonth(d)){let balance=totalBalance(d);return Array.from({length:12},(_,i)=>{const m=month(shiftMonth(start+'-01',i));const due=d.tx.filter(t=>month(t.date)===m&&(!t.paid||t.date>today()));const income=due.filter(t=>t.kind==='income').reduce((s,t)=>s+t.amount,0);const expense=due.filter(t=>t.kind==='expense'&&!t.card).reduce((s,t)=>s+t.amount,0);const cards=d.cards.reduce((s,c)=>s+invoice(d,c.id,m),0);balance+=income-expense-cards;return {month:m,income,expense:expense+cards,balance}})}
 export function demo():Data{const d=blank(),m=month(),a=id(),b=id(),c=id();d.accounts=[{id:a,name:'Conta principal',type:'Corrente',opening:220000},{id:b,name:'Reserva',type:'Poupança',opening:150000}];d.cards=[{id:c,name:'Cartão principal',limit:350000,closing:15,due:23}];const sample:[string,Kind,number,string,number,boolean][]=[['Salário mensal','income',480000,'Salário',1,true],['Aluguel','expense',125000,'Moradia',5,true],['Supermercado','expense',43890,'Alimentação',8,true],['Internet','expense',10990,'Assinaturas',10,true],['Combustível','expense',18500,'Transporte',12,true],['Energia elétrica','expense',16900,'Moradia',25,false],['Freelance','income',60000,'Renda extra',28,false]];d.tx=sample.map(([name,kind,amount,category,day,paid])=>({id:id(),name,kind,amount,category,date:m+'-'+String(day).padStart(2,'0'),paid,account:a}));d.tx.push(...installments({id:id(),name:'Compra demonstrativa',kind:'expense',amount:36000,date:m+'-03',category:'Compras',account:'',card:c,paid:true},3,d.cards[0]));for(let i=1;i<6;i++){let date=shiftMonth(m+'-01',-i);d.tx.push({id:id(),name:'Receita histórica',kind:'income',amount:400000+i*7000,date,category:'Salário',account:a,paid:true},{id:id(),name:'Despesa histórica',kind:'expense',amount:310000-i*6000,date,category:'Outros',account:a,paid:true})}d.budgets=[{id:id(),month:m,category:'Alimentação',limit:70000},{id:id(),month:m,category:'Moradia',limit:150000},{id:id(),month:m,category:'Transporte',limit:40000}];d.goals=[{id:id(),name:'Reserva de emergência',target:1000000,saved:250000,deadline:shiftMonth(today(),12)},{id:id(),name:'Viagem',target:500000,saved:125000,deadline:shiftMonth(today(),8)}];d.debts=[{id:id(),name:'Financiamento exemplo',balance:320000,payment:42000,rate:1.2,due:shiftMonth(today(),1)}];d.investments=[{id:id(),name:'Renda fixa exemplo',type:'Renda fixa',contributed:200000,value:207000}];return d}
