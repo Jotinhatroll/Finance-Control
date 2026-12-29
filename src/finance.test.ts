@@ -175,3 +175,32 @@ test('relatório mensal inclui totais completos, pendências e saldo previsto se
   const r=reportTotals(d,'2027-01');assert.equal(r.plannedIncome,168000);assert.equal(r.plannedExpense,280551);assert.equal(r.plannedResult,-112551);assert.equal(r.pendingIncome,168000);assert.equal(r.pendingExpense,270551);assert.equal(r.expense,10000);assert.equal(r.cardPayments,10000);assert.equal(r.rows.length,4);
   const html=reportHtml(d,'2027-01');assert.ok(html.includes(F.money(280551)));assert.ok(html.includes(F.money(-112551)));assert.match(html,/Resumo do mês/);assert.match(html,/Despesas por categoria/);assert.ok(!html.includes('Outra competência'));
 });
+
+test('meta diária usa o resumo previsto, sem contar faturas, transferências ou saldo inicial como receita',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta teste',type:'Corrente',opening:999999}];
+  d.tx=[tx({kind:'income',amount:168000,date:'2027-01-05',paid:false}),tx({amount:10000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),tx({kind:'card_payment',amount:10000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),tx({amount:270551,date:'2027-01-15',paid:false}),tx({kind:'transfer',amount:50000,date:'2027-01-01'}),tx({amount:99999,date:'2027-02-15',paid:false})];
+  const jan=F.dailyIncomeTarget(d,'2027-01','all',20,'2026-12-29');
+  assert.equal(jan.plannedIncome,168000);assert.equal(jan.plannedExpense,280551);assert.equal(jan.shortfall,112551);assert.equal(jan.days,31);assert.equal(jan.dailyGoal,3631);
+  const custom=F.dailyIncomeTarget(d,'2027-01','custom',20,'2026-12-29');
+  assert.equal(custom.days,20);assert.equal(custom.dailyGoal,5628);
+  assert.equal(F.dailyIncomeTarget(d,'2027-01','weekdays',20,'2026-12-29').days,21);
+  assert.equal(F.dailyIncomeTarget(d,'2027-02','all',20,'2026-12-29').shortfall,99999);
+  d.tx.push(tx({kind:'income',amount:20000,date:'2027-01-10',paid:true}));
+  assert.equal(F.dailyIncomeTarget(d,'2027-01','custom',20,'2026-12-29').dailyGoal,4628);
+});
+test('meta diária conta dias restantes inclusive hoje, respeita a escolha e meses encerrados',()=>{
+  const d=F.blank();d.tx=[tx({amount:10001,date:'2027-01-30'})];
+  const current=F.dailyIncomeTarget(d,'2027-01','all',20,'2027-01-30');
+  assert.equal(current.remainingDays,2);assert.equal(current.days,2);assert.equal(current.dailyGoal,5001);
+  assert.equal(F.dailyIncomeTarget(d,'2027-01','custom',31,'2027-01-30').days,2);
+  assert.equal(F.dailyIncomeTarget(d,'2027-01','weekdays',20,'2027-01-30').dailyGoal,null);
+  assert.equal(F.dailyIncomeTarget(d,'2027-01','custom',0,'2027-01-30').dailyGoal,null);
+  const historical=F.dailyIncomeTarget(d,'2027-01','all',20,'2027-02-01');
+  assert.equal(historical.days,0);assert.equal(historical.shortfall,10001);assert.equal(historical.dailyGoal,null);
+  assert.equal(F.dailyIncomeTarget(d,'2028-02','all',20,'2027-02-01').remainingDays,29);
+});
+test('meta diária é zero quando receitas previstas cobrem despesas, sem meta negativa',()=>{
+  const d=F.blank();d.tx=[tx({kind:'income',amount:20000,date:'2027-01-05',paid:true}),tx({amount:15000,date:'2027-01-15',paid:false})];
+  const goal=F.dailyIncomeTarget(d,'2027-01','custom',10,'2026-12-29');
+  assert.equal(goal.shortfall,0);assert.equal(goal.dailyGoal,0);
+});
