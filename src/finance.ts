@@ -1,3 +1,4 @@
+import type {ProjectBudget} from './projectBudgets';
 export type Kind='income'|'expense'|'transfer'|'card_payment';
 export type Account={id:string;name:string;type:string;opening:number};
 export type Card={id:string;name:string;limit:number;closing:number;due:number};
@@ -7,7 +8,7 @@ export type Budget={id:string;category:string;month:string;limit:number};
 export type Goal={id:string;name:string;target:number;saved:number;deadline:string};
 export type Debt={id:string;name:string;balance:number|null;balanceMode?:'manual'|'installments';balanceAsOf?:string;payment:number;rate:number|null;due:string;ruleId?:string;seriesId?:string;firstMonth?:string;installments?:number;paidBefore?:number};
 export type Investment={id:string;name:string;type:string;contributed:number;value:number};
-export type Data={schema:1;planningStart?:string;accounts:Account[];cards:Card[];tx:Tx[];rules:Rule[];budgets:Budget[];goals:Goal[];debts:Debt[];investments:Investment[];categories:string[]};
+export type Data={schema:1;planningStart?:string;projectBudgets?:ProjectBudget[];accounts:Account[];cards:Card[];tx:Tx[];rules:Rule[];budgets:Budget[];goals:Goal[];debts:Debt[];investments:Investment[];categories:string[]};
 export const id=()=>crypto.randomUUID();
 export const money=(c:number)=> (c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 export const cents=(s:string|number)=>Math.round(Number(String(s).replace(',','.'))*100);

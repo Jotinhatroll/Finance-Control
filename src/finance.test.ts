@@ -204,3 +204,41 @@ test('meta diária é zero quando receitas previstas cobrem despesas, sem meta n
   const goal=F.dailyIncomeTarget(d,'2027-01','custom',10,'2026-12-29');
   assert.equal(goal.shortfall,0);assert.equal(goal.dailyGoal,0);
 });
+
+import {projectTotals,saveProject,parseProjectMoney,validateProject} from './projectBudgets';
+import {ProjectBudgets} from './ProjectBudgets';
+import {createElement} from 'react';
+import {renderToString} from 'react-dom/server';
+const fixtureProject={id:'p1',name:'Evento demonstrativo A',date:'2027-07-10',limit:2500000,guests:100,items:[{id:'l1',name:'Local',amount:250000},{id:'l2',name:'Alimentação',amount:800000}]};
+test('orçamentos de projetos calculam teto e reserva independente da conta mensal',()=>{
+ const d=F.blank();d.accounts=[{id:'a',name:'Conta exemplo',type:'Corrente',opening:500000}];
+ const old=F.summary(d,'2027-07'), balance=F.totalBalance(d);
+ const n=saveProject(d,fixtureProject);
+ assert.deepEqual(projectTotals(fixtureProject),{planned:1050000,remaining:1450000,percent:42});
+ assert.deepEqual(F.summary(n,'2027-07'),old);assert.equal(F.totalBalance(n),balance);
+ assert.equal(n.tx,d.tx);assert.equal(n.budgets,d.budgets);assert.equal(n.goals,d.goals);
+ assert.equal(n.projectBudgets?.length,1);assert.equal(d.projectBudgets,undefined);
+ const b=saveProject(n,{...fixtureProject,id:'p2',name:'Evento demonstrativo B',limit:1800000});
+ assert.equal(b.projectBudgets?.length,2);assert.equal(F.totalBalance(b),balance);
+ const edit=saveProject(b,{...fixtureProject,limit:1000000});
+ assert.equal(edit.projectBudgets?.length,2);assert.equal(projectTotals(edit.projectBudgets!.find(p=>p.id==='p1')!).remaining,-50000);
+});
+test('projeto rejeita duplicidade, datas e valores inválidos; aceita item sem custo',()=>{
+ const d=saveProject(F.blank(),fixtureProject);
+ assert.throws(()=>saveProject(d,{...fixtureProject,id:'p2',name:' evento DEMONSTRATIVO A '}),/Já existe/);
+ assert.throws(()=>validateProject({...fixtureProject,date:'2027-02-30'}),/data/);
+ assert.throws(()=>validateProject({...fixtureProject,limit:0}),/teto/);
+ assert.throws(()=>validateProject({...fixtureProject,items:[{id:'l1',name:'X',amount:-1}]}),/Confira/);
+ assert.throws(()=>validateProject({...fixtureProject,items:[{id:'a',name:'Local',amount:0},{id:'b',name:'local',amount:50}]}),/repetidos/);
+ assert.equal(parseProjectMoney('0'),0);assert.equal(parseProjectMoney('123,45'),12345);
+ assert.throws(()=>parseProjectMoney('1,005'),/duas/);assert.throws(()=>parseProjectMoney('1.000,00'),/duas/);
+});
+test('a aba de orçamento renderiza cenários separados e respeita ocultação de valores',()=>{
+ const d=saveProject(saveProject(F.blank(),fixtureProject),{...fixtureProject,id:'p2',name:'Evento demonstrativo B',limit:1800000});
+ const show=(c:number)=>F.money(c);
+ const props={data:d,commit:async()=>{},show};
+ const html=renderToString(createElement(ProjectBudgets,props));
+ assert.match(html,/Evento demonstrativo A/);assert.match(html,/Evento demonstrativo B/);assert.match(html,/Reserva disponível/);assert.match(html,/Ver despesas detalhadas/);assert.match(html,/Novo projeto/);
+ const masked=renderToString(createElement(ProjectBudgets,{...props,show:()=> '••••••'}));
+ assert.doesNotMatch(masked,/R\$|25\.000|18\.000/);
+});
