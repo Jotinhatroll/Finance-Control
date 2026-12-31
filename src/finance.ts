@@ -144,21 +144,44 @@ export function unconfirmCashTx(data:Data,txId:string):Data{
 export function accountBalance(data:Data,account:string,at=today()){return (data.accounts.find(a=>a.id===account)?.opening||0)+data.tx.filter(t=>t.paid&&cashDate(t)<=at).reduce((s,t)=>s+(t.kind==='income'&&t.account===account?t.amount:0)-(t.kind==='expense'&&!t.card&&t.account===account?t.amount:0)-(t.kind==='transfer'&&t.account===account?t.amount:0)+(t.kind==='transfer'&&t.destination===account?t.amount:0)-(t.kind==='card_payment'&&t.account===account?t.amount:0),0)}
 export const totalBalance=(d:Data,at=today())=>d.accounts.reduce((s,a)=>s+accountBalance(d,a.id,at),0);
 export function summary(data:Data,m:string){const tx=data.tx.filter(t=>month(t.date)===m);const income=tx.filter(t=>t.kind==='income'&&t.paid).reduce((s,t)=>s+t.amount,0);const expense=tx.filter(t=>t.kind==='expense'&&t.paid).reduce((s,t)=>s+t.amount,0);const plannedExpense=tx.filter(t=>t.kind==='expense').reduce((s,t)=>s+t.amount,0);const plannedIncome=tx.filter(t=>t.kind==='income').reduce((s,t)=>s+t.amount,0);return {income,expense,plannedExpense,plannedIncome,savings:income-expense,rate:income?100*(income-expense)/income:0}}
-// Renda adicional líquida necessária para fechar o mês no zero ou positivo.
-// A previsão usa as mesmas competências do resumo; pagamentos de fatura,
-// transferências, saldo inicial e patrimônio não são receitas ou despesas novas.
+// Meta de caixa: saldo de hoje utilizado uma única vez, receitas que ainda
+// entrarão e despesas que ainda sairão no mês escolhido. Compras no cartão
+// entram pelo saldo da fatura, não pelo status de confirmação da compra.
 export type IncomeTargetSchedule='all'|'weekdays'|'custom';
 export function dailyIncomeTarget(data:Data,m:string,schedule:IncomeTargetSchedule='all',customDays=20,now=today()){
   if(!validMonth(m))throw Error('Mês inválido.');
-  const {plannedIncome,plannedExpense}=summary(data,m);
-  const shortfall=Math.max(0,plannedExpense-plannedIncome);
+  const balance=totalBalance(data,now);
+  const outstanding=data.tx.filter(t=>month(t.date)===m&&(!t.paid||cashDate(t)>now)&&!t.card);
+  const incomes=outstanding.filter(t=>t.kind==='income').map(t=>({date:t.date,amount:t.amount}));
+  const expenses=outstanding.filter(t=>t.kind==='expense').map(t=>({date:t.date,amount:t.amount}));
+  for(const card of data.cards){
+    const amount=invoice(data,card.id,m);
+    if(amount>0)expenses.push({date:shiftMonth(m+'-01',0,card.due),amount});
+  }
+  const sum=(rows:{amount:number}[])=>rows.reduce((total,t)=>total+t.amount,0);
+  const pendingIncome=sum(incomes),pendingExpense=sum(expenses);
+  const shortfall=Math.max(0,pendingExpense-pendingIncome-balance);
   const end=new Date(m+'-01T00:00:00Z');end.setUTCMonth(end.getUTCMonth()+1,0);
   const remainingDates=Array.from({length:end.getUTCDate()},(_,i)=>m+'-'+String(i+1).padStart(2,'0')).filter(d=>d>=now);
   const remainingDays=remainingDates.length;
-  const weekdays=remainingDates.filter(d=>{const weekday=new Date(d+'T00:00:00Z').getUTCDay();return weekday>=1&&weekday<=5}).length;
+  const weekdayDates=remainingDates.filter(d=>{const weekday=new Date(d+'T00:00:00Z').getUTCDay();return weekday>=1&&weekday<=5});
+  const weekdays=weekdayDates.length;
   const days=schedule==='weekdays'?weekdays:schedule==='custom'?Math.max(0,Math.min(remainingDays,Number.isFinite(customDays)?Math.floor(customDays):0)):remainingDays;
   const dailyGoal=days>0?Math.ceil(shortfall/days):null;
-  return {plannedIncome,plannedExpense,shortfall,days,remainingDays,weekdays,dailyGoal};
+  // Além da média mensal, estime a maior necessidade acumulada até cada
+  // vencimento. Dias personalizados sem datas não permitem essa estimativa.
+  let dueGoal:number|null=null,urgentShortfall=0;
+  if(remainingDays&&schedule!=='custom'){
+    const workDates=schedule==='weekdays'?weekdayDates:remainingDates;
+    for(const deadline of [...new Set(expenses.map(t=>t.date))].sort()){
+      const needed=Math.max(0,sum(expenses.filter(t=>t.date<=deadline))-sum(incomes.filter(t=>t.date<=deadline))-balance);
+      const availableDays=workDates.filter(d=>d<=(deadline<now?now:deadline)).length;
+      if(availableDays)dueGoal=Math.max(dueGoal??0,Math.ceil(needed/availableDays));
+      else urgentShortfall=Math.max(urgentShortfall,needed);
+    }
+    if(dueGoal!==null&&dailyGoal!==null)dueGoal=Math.max(dueGoal,dailyGoal);
+  }
+  return {balance,pendingIncome,pendingExpense,shortfall,days,remainingDays,weekdays,dailyGoal,dueGoal,urgentShortfall};
 }
 export const categorySpend=(d:Data,m:string,c:string)=>d.tx.filter(t=>t.kind==='expense'&&month(t.date)===m&&t.category===c).reduce((s,t)=>s+t.amount,0);
 export function invoice(d:Data,card:string,m?:string){const tx=d.tx.filter(t=>t.card===card&&(!m||t.invoice===m));const charges=tx.filter(t=>t.kind==='expense').reduce((s,t)=>s+t.amount,0);const payments=tx.filter(t=>t.kind==='card_payment'&&t.paid).reduce((s,t)=>s+t.amount,0);return Math.max(0,charges-payments)}

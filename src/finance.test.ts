@@ -176,35 +176,56 @@ test('relatório mensal inclui totais completos, pendências e saldo previsto se
   const html=reportHtml(d,'2027-01');assert.ok(html.includes(F.money(280551)));assert.ok(html.includes(F.money(-112551)));assert.match(html,/Resumo do mês/);assert.match(html,/Despesas por categoria/);assert.ok(!html.includes('Outra competência'));
 });
 
-test('meta diária usa o resumo previsto, sem contar faturas, transferências ou saldo inicial como receita',()=>{
-  const d=F.blank();d.accounts=[{id:'a',name:'Conta teste',type:'Corrente',opening:999999}];
-  d.tx=[tx({kind:'income',amount:168000,date:'2027-01-05',paid:false}),tx({amount:10000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),tx({kind:'card_payment',amount:10000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),tx({amount:270551,date:'2027-01-15',paid:false}),tx({kind:'transfer',amount:50000,date:'2027-01-01'}),tx({amount:99999,date:'2027-02-15',paid:false})];
-  const jan=F.dailyIncomeTarget(d,'2027-01','all',20,'2026-12-29');
-  assert.equal(jan.plannedIncome,168000);assert.equal(jan.plannedExpense,280551);assert.equal(jan.shortfall,112551);assert.equal(jan.days,31);assert.equal(jan.dailyGoal,3631);
-  const custom=F.dailyIncomeTarget(d,'2027-01','custom',20,'2026-12-29');
-  assert.equal(custom.days,20);assert.equal(custom.dailyGoal,5628);
-  assert.equal(F.dailyIncomeTarget(d,'2027-01','weekdays',20,'2026-12-29').days,21);
-  assert.equal(F.dailyIncomeTarget(d,'2027-02','all',20,'2026-12-29').shortfall,99999);
-  d.tx.push(tx({kind:'income',amount:20000,date:'2027-01-10',paid:true}));
-  assert.equal(F.dailyIncomeTarget(d,'2027-01','custom',20,'2026-12-29').dailyGoal,4628);
+test('meta diária usa apenas o caixa disponível e valores a receber e pagar, sem repetir faturas',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta teste',type:'Corrente',opening:100000}];
+  d.cards=[{id:'c',name:'C',limit:500000,closing:20,due:15}];
+  d.tx=[
+    tx({kind:'income',amount:50000,date:'2027-01-05',paid:false}),
+    tx({kind:'income',amount:20000,date:'2027-01-05',paid:true,paidAt:'2026-12-30'}),
+    tx({amount:40000,date:'2027-01-10',paid:true,paidAt:'2026-12-30'}),
+    tx({amount:150000,date:'2027-01-15',paid:false}),
+    tx({account:'',amount:30000,card:'c',invoice:'2027-01',date:'2027-01-15',paid:true}),
+    tx({kind:'card_payment',amount:10000,card:'c',invoice:'2027-01',date:'2026-12-30',paid:true}),
+    tx({kind:'transfer',account:'a',destination:'a',amount:5000,date:'2026-12-30',paid:true}),
+    tx({amount:90000,date:'2027-02-15',paid:false})
+  ];
+  const jan=F.dailyIncomeTarget(d,'2027-01','all',20,'2026-12-31');
+  assert.equal(jan.balance,70000);assert.equal(jan.pendingIncome,50000);assert.equal(jan.pendingExpense,170000);assert.equal(jan.shortfall,50000);
+  assert.equal(jan.days,31);assert.equal(jan.dailyGoal,1613);assert.equal(jan.dueGoal,3334);
+  const custom=F.dailyIncomeTarget(d,'2027-01','custom',20,'2026-12-31');
+  assert.equal(custom.days,20);assert.equal(custom.dailyGoal,2500);assert.equal(custom.dueGoal,null);
+  assert.equal(F.dailyIncomeTarget(d,'2027-01','weekdays',20,'2026-12-31').days,21);
+  assert.equal(F.dailyIncomeTarget(d,'2027-02','all',20,'2026-12-31').shortfall,20000);
+  const after=F.confirmCashTx(d,d.tx[3].id,'2026-12-31','2026-12-31');
+  const updated=F.dailyIncomeTarget(after,'2027-01','all',20,'2026-12-31');
+  assert.equal(updated.pendingExpense,20000);assert.equal(updated.balance,-80000);assert.equal(updated.shortfall,jan.shortfall);
 });
-test('meta diária conta dias restantes inclusive hoje, respeita a escolha e meses encerrados',()=>{
-  const d=F.blank();d.tx=[tx({amount:10001,date:'2027-01-30'})];
+test('meta diária conta dias restantes, inclusive hoje, e respeita meses encerrados',()=>{
+  const d=F.blank();d.tx=[tx({amount:10001,date:'2027-01-30',paid:false})];
   const current=F.dailyIncomeTarget(d,'2027-01','all',20,'2027-01-30');
-  assert.equal(current.remainingDays,2);assert.equal(current.days,2);assert.equal(current.dailyGoal,5001);
-  assert.equal(F.dailyIncomeTarget(d,'2027-01','custom',31,'2027-01-30').days,2);
-  assert.equal(F.dailyIncomeTarget(d,'2027-01','weekdays',20,'2027-01-30').dailyGoal,null);
+  assert.equal(current.remainingDays,2);assert.equal(current.days,2);assert.equal(current.dailyGoal,5001);assert.equal(current.dueGoal,10001);
+  const custom=F.dailyIncomeTarget(d,'2027-01','custom',31,'2027-01-30');
+  assert.equal(custom.days,2);assert.equal(custom.dailyGoal,5001);assert.equal(custom.dueGoal,null);
+  const weekend=F.dailyIncomeTarget(d,'2027-01','weekdays',20,'2027-01-30');
+  assert.equal(weekend.days,0);assert.equal(weekend.dailyGoal,null);assert.equal(weekend.urgentShortfall,10001);
   assert.equal(F.dailyIncomeTarget(d,'2027-01','custom',0,'2027-01-30').dailyGoal,null);
   const historical=F.dailyIncomeTarget(d,'2027-01','all',20,'2027-02-01');
-  assert.equal(historical.days,0);assert.equal(historical.shortfall,10001);assert.equal(historical.dailyGoal,null);
-  assert.equal(F.dailyIncomeTarget(d,'2028-02','all',20,'2027-02-01').remainingDays,29);
+  assert.equal(historical.days,0);assert.equal(historical.dailyGoal,null);assert.equal(historical.dueGoal,null);
+  assert.equal(F.dailyIncomeTarget(d,'2028-02','all',20,'2028-02-01').remainingDays,29);
 });
-test('meta diária é zero quando receitas previstas cobrem despesas, sem meta negativa',()=>{
-  const d=F.blank();d.tx=[tx({kind:'income',amount:20000,date:'2027-01-05',paid:true}),tx({amount:15000,date:'2027-01-15',paid:false})];
-  const goal=F.dailyIncomeTarget(d,'2027-01','custom',10,'2026-12-29');
-  assert.equal(goal.shortfall,0);assert.equal(goal.dailyGoal,0);
+test('meta média pode ser zero e ainda exigir dinheiro antes de uma receita futura',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:3000}];
+  d.tx=[tx({kind:'income',amount:20000,date:'2027-01-20',paid:false}),tx({amount:15000,date:'2027-01-10',paid:false})];
+  const goal=F.dailyIncomeTarget(d,'2027-01','all',20,'2026-12-31');
+  assert.equal(goal.shortfall,0);assert.equal(goal.dailyGoal,0);assert.equal(goal.dueGoal,1200);
 });
-
+test('fatura futura paga antecipadamente não reaparece na meta',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:40000}];d.cards=[{id:'c',name:'Cartão',limit:200000,closing:20,due:5}];
+  d.tx=[tx({id:'c1',card:'c',account:'',invoice:'2027-01',date:'2027-01-05',amount:15000,paid:false})];
+  const paid=F.registerCardItemPayment(d,'c1','a','2026-12-31','2026-12-31');
+  const goal=F.dailyIncomeTarget(paid,'2027-01','all',20,'2026-12-31');
+  assert.equal(goal.balance,25000);assert.equal(goal.pendingExpense,0);assert.equal(goal.shortfall,0);
+});
 import {projectTotals,saveProject,parseProjectMoney,validateProject} from './projectBudgets';
 import {ProjectBudgets} from './ProjectBudgets';
 import {createElement} from 'react';
@@ -269,4 +290,18 @@ test('parcelas seguintes não herdam data de baixa e fatura não é descontada d
   assert.equal(F.totalBalance(paid,'2026-12-31'),80000);assert.equal(F.totalBalance(paid,'2027-01-05'),80000);
   assert.equal(F.projection(paid,'2027-01','2026-12-31')[0].balance,80000);
   assert.throws(()=>F.confirmCashTx(paid,'c1','2026-12-31','2026-12-31'),/bancário/);
+});
+
+import {DailyIncomeTarget} from './DailyIncomeTarget';
+test('meta diária renderiza saldo, pendências e meta por vencimento sem revelar valores ocultos',()=>{
+ const d=F.blank();d.accounts=[{id:'a',name:'Conta',type:'Corrente',opening:25000}];
+ d.tx=[tx({date:'2027-01-10',amount:50000,paid:false})];
+ const props={data:d,m:'2027-01',current:'2026-12-31',show:F.money};
+ const html=renderToString(createElement(DailyIncomeTarget,props));
+ assert.match(html,/Saldo disponível hoje/);assert.match(html,/Despesas em aberto/);assert.match(html,/Meta por dia para os vencimentos/);
+ assert.ok(html.includes(F.money(2500)));
+ const masked=renderToString(createElement(DailyIncomeTarget,{...props,show:()=> '••••••'}));
+ assert.doesNotMatch(masked,/R\$|250,00|500,00/);
+ const past=renderToString(createElement(DailyIncomeTarget,{...props,current:'2027-02-01'}));
+ assert.match(past,/Mês encerrado/);assert.doesNotMatch(past,/Saldo disponível hoje/);
 });
