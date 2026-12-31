@@ -242,3 +242,31 @@ test('a aba de orçamento renderiza cenários separados e respeita ocultação d
  const masked=renderToString(createElement(ProjectBudgets,{...props,show:()=> '••••••'}));
  assert.doesNotMatch(masked,/R\$|25\.000|18\.000/);
 });
+
+test('baixas antecipadas alteram o saldo na data efetiva, sem mudar vencimentos ou projetar duas vezes',()=>{
+  const d=F.blank();d.accounts=[{id:'a',name:'Conta teste',type:'Corrente',opening:200000}];
+  d.tx=[tx({id:'a1',amount:80000,date:'2027-01-10',paid:false}),tx({id:'a2',amount:10000,date:'2027-01-11',paid:false}),tx({id:'later',amount:1000,date:'2027-02-10',paid:false})];
+  const n=F.confirmCashTx(F.confirmCashTx(d,'a1','2026-12-31','2026-12-31'),'a2','2026-12-31','2026-12-31');
+  assert.equal(F.accountBalance(n,'a','2026-12-30'),200000);
+  assert.equal(F.accountBalance(n,'a','2026-12-31'),110000);
+  assert.equal(F.accountBalance(n,'a','2027-01-10'),110000);
+  assert.equal(n.tx[0].date,'2027-01-10');assert.equal(n.tx[0].paidAt,'2026-12-31');
+  assert.equal(n.tx.length,d.tx.length);assert.equal(n.tx[2],d.tx[2]);
+  assert.equal(F.summary(n,'2027-01').expense,90000);assert.equal(F.summary(n,'2026-12').expense,0);
+  assert.equal(F.projection(n,'2027-01','2026-12-31')[0].balance,110000);
+  assert.equal(F.projection(n,'2027-01','2026-12-31')[1].balance,109000);
+  const undo=F.unconfirmCashTx(n,'a1');assert.equal(undo.tx[0].paidAt,undefined);assert.equal(F.totalBalance(undo,'2026-12-31'),190000);
+  assert.throws(()=>F.confirmCashTx(d,'a1','2027-01-01','2026-12-31'),/data/);
+  assert.throws(()=>F.confirmCashTx(d,'a1','2026-02-30','2026-12-31'),/data/);
+});
+test('parcelas seguintes não herdam data de baixa e fatura não é descontada duas vezes',()=>{
+  const rows=F.installments(tx({date:'2027-01-10',paidAt:'2026-12-31',amount:10000}),2);
+  assert.equal(rows[0].paidAt,'2026-12-31');assert.equal(rows[1].paidAt,undefined);assert.equal(rows[1].paid,false);
+  const d=F.blank();d.accounts=[{id:'a',name:'A',type:'Corrente',opening:100000}];
+  d.cards=[{id:'c',name:'C',limit:300000,closing:20,due:5}];
+  d.tx=[tx({id:'c1',name:'Item',account:'',card:'c',invoice:'2027-01',date:'2027-01-05',paid:false,amount:20000})];
+  const paid=F.registerCardItemPayment(d,'c1','a','2026-12-31','2026-12-31');
+  assert.equal(F.totalBalance(paid,'2026-12-31'),80000);assert.equal(F.totalBalance(paid,'2027-01-05'),80000);
+  assert.equal(F.projection(paid,'2027-01','2026-12-31')[0].balance,80000);
+  assert.throws(()=>F.confirmCashTx(paid,'c1','2026-12-31','2026-12-31'),/bancário/);
+});
